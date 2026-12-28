@@ -51,10 +51,19 @@ CREATE TABLE IF NOT EXISTS public.exercise_sessions (
   sample_id UUID REFERENCES public.samples(id) ON DELETE SET NULL,
   language TEXT NOT NULL CHECK (language IN ('English', 'Tamil')),
   category TEXT NOT NULL,
+  stage TEXT NOT NULL DEFAULT 'alphabets',
   difficulty INTEGER NOT NULL DEFAULT 1 CHECK (difficulty BETWEEN 1 AND 5),
   target TEXT NOT NULL,
+  source_target TEXT,
+  source_language TEXT,
   repetitions INTEGER NOT NULL DEFAULT 5,
   score NUMERIC,
+  accuracy NUMERIC,
+  passed BOOLEAN NOT NULL DEFAULT FALSE,
+  attempt_number INTEGER NOT NULL DEFAULT 1,
+  practiced_item JSONB NOT NULL DEFAULT '{}'::jsonb,
+  strokes JSONB NOT NULL DEFAULT '[]'::jsonb,
+  client_submission_id TEXT,
   metrics JSONB NOT NULL DEFAULT '{}'::jsonb,
   recommendation_reason TEXT,
   completed_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -62,6 +71,8 @@ CREATE TABLE IF NOT EXISTS public.exercise_sessions (
 
 CREATE INDEX IF NOT EXISTS sessions_user_created ON public.exercise_sessions (user_id, completed_at DESC);
 CREATE INDEX IF NOT EXISTS sessions_sample_id_idx ON public.exercise_sessions (sample_id);
+CREATE UNIQUE INDEX IF NOT EXISTS sessions_user_submission ON public.exercise_sessions (user_id, client_submission_id) WHERE client_submission_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS sessions_user_target_completed ON public.exercise_sessions (user_id, target, completed_at DESC);
 
 CREATE OR REPLACE FUNCTION private.handle_new_user()
 RETURNS TRIGGER

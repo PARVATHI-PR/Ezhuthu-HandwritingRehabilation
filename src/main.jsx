@@ -25,6 +25,7 @@ import {
   MessageCircle,
   MoreHorizontal,
   PenLine,
+  Play,
   RotateCcw,
   Settings,
   ShieldCheck,
@@ -54,7 +55,10 @@ import {
   smoothScrollBy,
   TremorSmoother,
 } from './motorAssist.js';
+import { STROKE_TEMPLATES } from '../core/stroke-mapping.js';
+import { drawGuidedAnimationFrame, drawTracingGuide } from './core/trace-guide.js';
 import './style.css';
+import './practice-canvas.css';
 
 const fmt = (d) => new Date(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 const yourself = 'yourself';
@@ -99,6 +103,7 @@ function App() {
   const [token, setToken] = useState(getStoredToken);
   const [user, setUser] = useState(null);
   const [page, setPage] = useState('dashboard');
+  const [practiceSequence, setPracticeSequence] = useState(0);
   const [lang, setLang] = useState('English');
   const [data, setData] = useState(null);
   const [msg, setMsg] = useState('');
@@ -132,26 +137,29 @@ function App() {
     setAuthNotice(typeof notice === 'string' ? notice : '');
   };
 
-  const load = () => {
+  const load = (requestedTarget) => {
     const reqId = ++loadIdRef.current;
     setLoadErr('');
-    return api('/dashboard')
+    const query = requestedTarget ? `?target=${encodeURIComponent(requestedTarget)}` : '';
+    return api('/dashboard' + query)
       .then((d) => {
-        if (reqId !== loadIdRef.current) return;
+        if (reqId !== loadIdRef.current) return null;
         setData(d);
         setUser(d.user);
         if (d.user?.preferred_language && d.user.preferred_language !== 'Both') {
           setLang(d.user.preferred_language);
         }
+        return d;
       })
       .catch((e) => {
-        if (reqId !== loadIdRef.current) return;
+        if (reqId !== loadIdRef.current) return null;
         if (e.status === 401) {
           logout(e.message || 'Please sign in again.');
-          return;
+          return null;
         }
         setLoadErr(e.message || 'Could not load your practice space.');
         setMsg(e.message || 'Could not load your practice space.');
+        return null;
       });
   };
 
@@ -386,10 +394,23 @@ function App() {
             {page === 'results' && <Results sample={data.samples[0]} setPage={setPage} />}
             {page === 'exercise' && (
               <Exercise
+                key={practiceSequence}
                 data={data}
                 language={lang}
                 smoothingMode={motorPrefs.steadyMode ? motorPrefs.strokeSmoothing : 'off'}
                 done={() => load()}
+                onSelectTarget={async (target) => {
+                  const refreshed = await load(target);
+                  if (refreshed) setPracticeSequence((n) => n + 1);
+                }}
+                goNext={async () => {
+                  const refreshed = await load();
+                  if (refreshed) setPracticeSequence((n) => n + 1);
+                }}
+                showProgress={() => {
+                  load();
+                  setPage('progress');
+                }}
                 setMsg={setMsg}
               />
             )}
@@ -775,9 +796,15 @@ const sampleChart = (sessions) =>
     .reverse()
     .map((s) => ({
       day: fmt(s.completed_at),
-      smooth: Number(s.metrics?.smoothness || s.score || 0),
+      smooth: Number(
+        s.accuracy ??
+          s.metrics?.componentAssessment?.overallSimilarityPercent ??
+          s.metrics?.smoothness ??
+          s.score ??
+          0
+      ),
       consistency: Number(s.metrics?.consistency || 0),
-      speed: Number(s.metrics?.speed || 0),
+      speed: Number(s.metrics?.speedPxPerSecond || s.metrics?.speed || 0),
     }));
 
 function Dashboard({ data, lang, setPage }) {
@@ -866,7 +893,7 @@ function Dashboard({ data, lang, setPage }) {
             {ex.category}
           </div>
           <div className="practice-target" lang={lang === 'Tamil' ? 'ta' : 'en'}>
-            {ex.target}
+            {ex.targetDisplay || ex.target}
           </div>
           <p className="practice-why">
             <Sparkles size={16} />
@@ -1523,34 +1550,69 @@ function Results({ sample, setPage }) {
   );
 }
 
-function Exercise({ data, language, smoothingMode = 'steady', done, setMsg }) {
+function Exercise({
+  data,
+  language,
+  smoothingMode = 'steady',
+  done,
+  onSelectTarget,
+  goNext,
+  showProgress,
+  setMsg,
+}) {
   const ex = data.exercise;
+  const practiceLanguage = ex.language || language;
+  const threshold = ex.progressionThreshold || 55;
   const canvas = useRef(null);
   const rawStrokes = useRef([]);
   const displayStrokes = useRef([]);
   const curRaw = useRef(null);
   const curDisplay = useRef(null);
   const smoother = useRef(new TremorSmoother(smoothingMode));
+  const submitted = useRef(false);
+  const submissionId = useRef(crypto.randomUUID());
+  const cursorInCanvas = useRef(false);
+  const animRaf = useRef(0);
+  const idleTimer = useRef(0);
+  const animatingRef = useRef(false);
   const undoTimer = useRef(null);
 
   const [saving, setSaving] = useState(false);
   const [finished, setFinished] = useState(false);
-  const [round, setRound] = useState(0);
+  const [completedExercise, setCompletedExercise] = useState(null);
   const [strokeCount, setStrokeCount] = useState(0);
   const [sampleMetrics, setMetrics] = useState(null);
-  const [previous, setPrevious] = useState(null);
+  const [isGuiding, setIsGuiding] = useState(false);
   const [undoBackup, setUndoBackup] = useState(null);
 
   useEffect(() => {
     smoother.current = new TremorSmoother(smoothingMode);
   }, [smoothingMode]);
 
-  useEffect(() => {
-    const last = data.samples.find((s) => s.language === language);
-    if (last) api('/samples/' + last.id).then(setPrevious).catch(() => {});
-  }, [data.samples, language]);
+  const drawCanvasBase = (ctx, width, height) => {
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, width, height);
+    ctx.strokeStyle = '#E8DFED';
+    ctx.lineWidth = 1;
+    for (let y = 54; y < height; y += 58) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(width, y);
+      ctx.stroke();
+    }
+  };
 
-  const paint = () => {
+  const drawUserStrokes = (ctx) => {
+    ctx.strokeStyle = '#76518A';
+    ctx.lineWidth = 3.8;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    for (const s of displayStrokes.current) {
+      drawSmoothStroke(ctx, s);
+    }
+  };
+
+  const renderStatic = () => {
     const c = canvas.current;
     if (!c) return;
     const r = c.getBoundingClientRect();
@@ -1558,49 +1620,126 @@ function Exercise({ data, language, smoothingMode = 'steady', done, setMsg }) {
     c.width = r.width * d;
     c.height = r.height * d;
     const x = c.getContext('2d');
-    x.scale(d, d);
-    x.fillStyle = '#FFFFFF';
-    x.fillRect(0, 0, r.width, r.height);
-    x.strokeStyle = '#E8DFED';
-    x.lineWidth = 1;
-    for (let y = 54; y < r.height; y += 58) {
-      x.beginPath();
-      x.moveTo(0, y);
-      x.lineTo(r.width, y);
-      x.stroke();
+    x.setTransform(d, 0, 0, d, 0, 0);
+    drawCanvasBase(x, r.width, r.height);
+    drawTracingGuide(x, r.width, r.height, STROKE_TEMPLATES[ex.target]);
+    drawUserStrokes(x);
+  };
+
+  const stopGuide = () => {
+    if (animRaf.current) {
+      cancelAnimationFrame(animRaf.current);
+      animRaf.current = 0;
     }
-    x.fillStyle = 'rgba(167, 124, 181, 0.22)';
-    x.font =
-      language === 'Tamil'
-        ? '48px "Noto Sans Tamil", sans-serif'
-        : 'italic 46px "DM Serif Display", Georgia, serif';
-    x.textAlign = 'center';
-    x.fillText(ex.target, r.width / 2, r.height * 0.56);
-    x.strokeStyle = '#76518A';
-    x.lineWidth = 3.5;
-    x.lineJoin = 'round';
-    x.lineCap = 'round';
-    for (const s of displayStrokes.current) {
-      drawSmoothStroke(x, s);
+    if (idleTimer.current) {
+      clearTimeout(idleTimer.current);
+      idleTimer.current = 0;
     }
+    if (animatingRef.current) {
+      animatingRef.current = false;
+      setIsGuiding(false);
+      renderStatic();
+    }
+  };
+
+  const scheduleIdleRepeat = () => {
+    if (idleTimer.current) clearTimeout(idleTimer.current);
+    if (cursorInCanvas.current || submitted.current || rawStrokes.current.length > 0) return;
+    idleTimer.current = setTimeout(() => {
+      if (!cursorInCanvas.current && !submitted.current && rawStrokes.current.length === 0) {
+        startGuide({ force: false });
+      }
+    }, 2200);
+  };
+
+  const startGuide = ({ force = false } = {}) => {
+    const template = STROKE_TEMPLATES[ex.target];
+    if (!template || !canvas.current || submitted.current) return;
+    if (!force && (cursorInCanvas.current || rawStrokes.current.length > 0)) return;
+    if (animRaf.current) cancelAnimationFrame(animRaf.current);
+    if (idleTimer.current) clearTimeout(idleTimer.current);
+
+    animatingRef.current = true;
+    setIsGuiding(true);
+    const totalDuration = Math.max(1500, template.components.length * 950);
+    const startedAt = performance.now();
+
+    const tick = (now) => {
+      if (!animatingRef.current || !canvas.current) return;
+      if (!force && cursorInCanvas.current) {
+        stopGuide();
+        return;
+      }
+      const progress = Math.min(1, (now - startedAt) / totalDuration);
+      const c = canvas.current;
+      const r = c.getBoundingClientRect();
+      const d = devicePixelRatio || 1;
+      c.width = r.width * d;
+      c.height = r.height * d;
+      const x = c.getContext('2d');
+      x.setTransform(d, 0, 0, d, 0, 0);
+      drawCanvasBase(x, r.width, r.height);
+      drawGuidedAnimationFrame(x, r.width, r.height, template, progress);
+      drawUserStrokes(x);
+
+      if (progress < 1) {
+        animRaf.current = requestAnimationFrame(tick);
+      } else {
+        animRaf.current = 0;
+        animatingRef.current = false;
+        setIsGuiding(false);
+        renderStatic();
+        scheduleIdleRepeat();
+      }
+    };
+    animRaf.current = requestAnimationFrame(tick);
   };
 
   useEffect(() => {
-    paint();
-    const ro = new ResizeObserver(paint);
-    if (canvas.current) ro.observe(canvas.current);
-    return () => ro.disconnect();
-  }, [language, ex.target, round]);
-
-  useEffect(() => () => clearTimeout(undoTimer.current), []);
+    const c = canvas.current;
+    if (!c) return;
+    renderStatic();
+    const ro = new ResizeObserver(() => {
+      if (!animatingRef.current) renderStatic();
+    });
+    ro.observe(c);
+    startGuide({ force: true });
+    return () => {
+      ro.disconnect();
+      if (animRaf.current) cancelAnimationFrame(animRaf.current);
+      if (idleTimer.current) clearTimeout(idleTimer.current);
+      clearTimeout(undoTimer.current);
+      animatingRef.current = false;
+    };
+  }, [practiceLanguage, ex.target, ex.sequenceNumber, ex.shouldReplayGuide]);
 
   const pt = (e) => {
     const r = canvas.current.getBoundingClientRect();
-    return { x: e.clientX - r.left, y: e.clientY - r.top, t: performance.now(), pressure: e.pressure };
+    return {
+      x: e.clientX - r.left,
+      y: e.clientY - r.top,
+      t: performance.now(),
+      pressure: e.pointerType === 'pen' ? e.pressure : 0,
+    };
+  };
+
+  const handleEnter = () => {
+    cursorInCanvas.current = true;
+    stopGuide();
+  };
+
+  const handleLeave = () => {
+    cursorInCanvas.current = false;
+    if (!curRaw.current && !submitted.current && rawStrokes.current.length === 0) {
+      scheduleIdleRepeat();
+    }
   };
 
   const down = (e) => {
+    if (submitted.current) return;
     e.preventDefault();
+    cursorInCanvas.current = true;
+    stopGuide();
     canvas.current.setPointerCapture(e.pointerId);
     setUndoBackup(null);
     const p = pt(e);
@@ -1611,7 +1750,7 @@ function Exercise({ data, language, smoothingMode = 'steady', done, setMsg }) {
     rawStrokes.current.push(curRaw.current);
     displayStrokes.current.push(curDisplay.current);
     setStrokeCount(rawStrokes.current.length);
-    setRound((n) => n + 1);
+    renderStatic();
   };
 
   const move = (e) => {
@@ -1620,7 +1759,7 @@ function Exercise({ data, language, smoothingMode = 'steady', done, setMsg }) {
     const sp = smoother.current.filter(p);
     curRaw.current.push(p);
     curDisplay.current.push(sp);
-    paint();
+    renderStatic();
   };
 
   const up = () => {
@@ -1629,6 +1768,7 @@ function Exercise({ data, language, smoothingMode = 'steady', done, setMsg }) {
   };
 
   const restart = () => {
+    if (submitted.current) return;
     if (rawStrokes.current.length) {
       setUndoBackup({ raw: rawStrokes.current, display: displayStrokes.current });
       clearTimeout(undoTimer.current);
@@ -1637,7 +1777,8 @@ function Exercise({ data, language, smoothingMode = 'steady', done, setMsg }) {
     rawStrokes.current = [];
     displayStrokes.current = [];
     setStrokeCount(0);
-    setRound((n) => n + 1);
+    renderStatic();
+    if (!cursorInCanvas.current) scheduleIdleRepeat();
   };
 
   const undoRestart = () => {
@@ -1647,91 +1788,151 @@ function Exercise({ data, language, smoothingMode = 'steady', done, setMsg }) {
     displayStrokes.current = undoBackup.display;
     setStrokeCount(rawStrokes.current.length);
     setUndoBackup(null);
-    paint();
+    renderStatic();
   };
 
   async function finish() {
+    if (submitted.current || saving || !rawStrokes.current.length) return;
+    stopGuide();
+    submitted.current = true;
     setSaving(true);
     try {
       const saved = await api('/sessions', {
         method: 'POST',
         body: JSON.stringify({
-          language,
+          submissionId: submissionId.current,
+          language: practiceLanguage,
           category: ex.category,
+          stage: ex.stage || 'alphabets',
           difficulty: ex.difficulty,
           target: ex.target,
+          sourceTarget: ex.sourceTarget,
+          sourceLanguage: ex.sourceLanguage,
           repetitions: ex.repetitions,
           strokes: rawStrokes.current,
           reason: ex.reason,
         }),
       });
-      setMetrics({
-        score: saved?.score ?? Math.min(100, Math.round(40 + rawStrokes.current.length * 7)),
-        strokes: rawStrokes.current.length,
-      });
+      setMetrics(saved.metrics);
+      setCompletedExercise({ ...ex });
+      await done();
       setFinished(true);
-      done();
     } catch (e) {
+      submitted.current = false;
       setMsg(e.message);
     } finally {
       setSaving(false);
     }
   }
 
+  const stageLabel =
+    ex.stage === 'simple_strokes'
+      ? 'Simple strokes'
+      : ex.stage === 'complex_strokes'
+      ? 'Complex strokes'
+      : 'Alphabets';
+  const simPercent = sampleMetrics?.componentAssessment?.overallSimilarityPercent;
+  const didPass = Number.isFinite(simPercent) && simPercent >= threshold;
+
   return (
     <>
       <Header
-        eyebrow="YOUR PRACTICE, YOUR PACE"
+        eyebrow={`PRACTICE ${ex.sequenceNumber || 1} · ${stageLabel.toUpperCase()}`}
         title={
           <>
-            A little time for <em>{yourself}.</em>
+            Write <em>{ex.targetDisplay || ex.target}</em> at your pace.
           </>
         }
-        desc="Follow the guide if it helps. Take a break whenever you need one."
+        desc={
+          ex.stage === 'simple_strokes'
+            ? `Build steady basic stroke control. Reach ${threshold}% accuracy to advance to complex strokes.`
+            : ex.stage === 'complex_strokes'
+            ? `Practise combined multi-stroke shapes. Reach ${threshold}% accuracy to return to alphabets.`
+            : `Draw the letter shown on the canvas. Reach ${threshold}% accuracy to unlock and advance to other practices.`
+        }
         action={
           <div className="exercise-counter">
-            <span>YOUR PRACTICE</span>
+            <span>TARGET ACCURACY</span>
             <b>
-              {round} <small>/ {ex.repetitions}</small>
+              {threshold}% <small>to pass</small>
             </b>
           </div>
         }
       />
 
+      <div className="stage-track">
+        <span className={`stage-chip ${ex.stage === 'alphabet_probe' ? 'active' : ''}`}>
+          1. Try Alphabet
+        </span>
+        <span className={`stage-chip ${ex.stage === 'simple_strokes' ? 'active' : ''}`}>
+          2. Simple Strokes
+        </span>
+        <span className={`stage-chip ${ex.stage === 'complex_strokes' ? 'active' : ''}`}>
+          3. Complex Strokes
+        </span>
+        <span className={`stage-chip ${ex.stage === 'alphabets' ? 'active' : ''}`}>
+          4. Alphabets
+        </span>
+      </div>
+
       <div className="exercise-layout">
         <div className="panel exercise-card">
           <div className="exercise-step">
-            <div className="step-number">01</div>
+            <div className="step-number">{String(ex.sequenceNumber || 1).padStart(2, '0')}</div>
             <div>
-              <div className="mini-eyebrow">TODAY’S FOCUS</div>
-              <h3>{ex.category}</h3>
+              <div className="mini-eyebrow">{ex.category?.toUpperCase() || 'TODAY’S FOCUS'}</div>
+              <h3>{ex.focus || ex.category}</h3>
             </div>
             <span className="difficulty-badge">
-              {['Gentle', 'Easy', 'Steady', 'Focused', 'Stretch'][ex.difficulty - 1]} pace
+              {['Gentle', 'Easy', 'Steady', 'Focused', 'Stretch'][(ex.difficulty || 1) - 1]} pace
             </span>
           </div>
           <p className="exercise-instruction">
-            Trace the soft guide below, or write it in your own way. One attempt is plenty to begin.
+            Watch the animated guiding stroke first—it pauses as soon as your cursor enters the
+            canvas and repeats if you step away. Reach {threshold}% accuracy to unlock and try other
+            practices.
           </p>
+
+          {Array.isArray(ex.unlockedPractices) && ex.unlockedPractices.length > 0 && (
+            <div className="practice-picker" role="group" aria-label="Choose a practice">
+              {ex.unlockedPractices.map((item) => (
+                <button
+                  type="button"
+                  key={item.target}
+                  disabled={!item.unlocked || saving || finished}
+                  className={`practice-pill ${item.target === ex.target ? 'active' : ''} ${
+                    item.passed ? 'passed' : ''
+                  } ${!item.unlocked ? 'locked' : ''}`}
+                  onClick={() =>
+                    item.unlocked && item.target !== ex.target && onSelectTarget?.(item.target)
+                  }
+                  title={
+                    item.unlocked
+                      ? `Practise ${item.label}`
+                      : `Reach ${threshold}% on the previous stage to unlock`
+                  }
+                >
+                  <span>{item.display}</span>
+                  {item.passed && <Check size={14} />}
+                </button>
+              ))}
+            </div>
+          )}
 
           <div className="comparison-strip">
             <div>
-              <div className="mini-eyebrow">REFERENCE</div>
-              <span className="comparison-reference" lang={language === 'Tamil' ? 'ta' : 'en'}>
-                {ex.target}
+              <div className="mini-eyebrow">
+                {stageLabel.toUpperCase()} · {practiceLanguage.toUpperCase()}
+              </div>
+              <span className="comparison-reference" lang={practiceLanguage === 'Tamil' ? 'ta' : 'en'}>
+                {ex.targetDisplay || ex.target}
               </span>
             </div>
             <div>
-              <div className="mini-eyebrow">PREVIOUS SAMPLE</div>
-              {previous?.image_data ? (
-                <img
-                  className="previous-thumb"
-                  src={previous.image_data}
-                  alt="Your previous handwriting sample"
-                />
-              ) : (
-                <span className="comparison-empty">Your earlier sample will appear here.</span>
-              )}
+              <div className="mini-eyebrow">PASS THRESHOLD</div>
+              <span className="comparison-empty">
+                {threshold}% accuracy · {ex.assistance}
+              </span>
             </div>
           </div>
 
@@ -1747,28 +1948,50 @@ function Exercise({ data, language, smoothingMode = 'steady', done, setMsg }) {
           <div className="practice-canvas-wrap">
             <canvas
               ref={canvas}
+              onPointerEnter={handleEnter}
+              onPointerLeave={handleLeave}
               onPointerDown={down}
               onPointerMove={move}
               onPointerUp={up}
               onPointerCancel={up}
               className="writing-canvas"
             />
+            {isGuiding && (
+              <span className="guide-status-pill">
+                <Play size={13} /> Guiding demo — move cursor here to draw
+              </span>
+            )}
             <span className="practice-canvas-label">
               <PenLine size={15} /> Your writing space
             </span>
           </div>
 
           <div className="exercise-actions">
-            <button type="button" className="ghost-btn" onClick={restart} disabled={!strokeCount}>
-              <RotateCcw size={16} /> Try again
-            </button>
+            <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="ghost-btn"
+                onClick={restart}
+                disabled={saving || finished || !strokeCount}
+              >
+                <RotateCcw size={16} /> Clear attempt
+              </button>
+              <button
+                type="button"
+                className="ghost-btn"
+                disabled={saving || finished || !STROKE_TEMPLATES[ex.target]}
+                onClick={() => startGuide({ force: true })}
+              >
+                <Play size={16} /> Watch guide
+              </button>
+            </div>
             <button
               type="button"
-              disabled={saving || !strokeCount}
+              disabled={saving || finished || !strokeCount || !STROKE_TEMPLATES[ex.target]}
               className="btn-primary"
               onClick={finish}
             >
-              {saving ? <LoaderCircle size={18} className="spin" /> : 'Finish this practice'}
+              {saving ? <LoaderCircle size={18} className="spin" /> : 'Submit practice'}
               <Check size={17} />
             </button>
           </div>
@@ -1779,7 +2002,7 @@ function Exercise({ data, language, smoothingMode = 'steady', done, setMsg }) {
             <div className="recommend-icon">
               <Sparkles size={18} />
             </div>
-            <div className="mini-eyebrow">WHY THIS ONE</div>
+            <div className="mini-eyebrow">WHY THIS PRACTICE</div>
             <p>{ex.reason}</p>
             <div className="reason-divider" />
             <div className="practice-meta vertical">
@@ -1793,7 +2016,7 @@ function Exercise({ data, language, smoothingMode = 'steady', done, setMsg }) {
               </span>
               <span>
                 <Wind size={15} />
-                {ex.size} reference size
+                Pass threshold: {threshold}% accuracy
               </span>
             </div>
           </div>
@@ -1801,10 +2024,11 @@ function Exercise({ data, language, smoothingMode = 'steady', done, setMsg }) {
             <div className="aside-icon">
               <Heart size={18} />
             </div>
-            <h3>There’s no score to chase.</h3>
+            <h3>{ex.shouldReplayGuide ? 'Watch the guide again.' : `Progress at ${threshold}%+.`}</h3>
             <p>
-              We record your canvas movement to follow writing practice over time. A session is one
-              small data point.
+              {ex.shouldReplayGuide
+                ? `After multiple attempts below ${threshold}%, the animated guide replays automatically to demonstrate each stroke.`
+                : `You don’t need 100% perfection—reaching ${threshold}% accuracy unlocks more practices and advances your stage.`}
             </p>
           </div>
         </aside>
@@ -1816,32 +2040,53 @@ function Exercise({ data, language, smoothingMode = 'steady', done, setMsg }) {
             <div className="finish-check">
               <Check size={24} />
             </div>
-            <div className="mini-eyebrow">PRACTICE LOGGED</div>
-            <h2>That’s a lovely start.</h2>
+            <div className="mini-eyebrow">
+              PRACTICE {completedExercise?.sequenceNumber || 1} · {didPass ? 'PASSED' : 'KEEP PRACTISING'}
+            </div>
+            <h2>{didPass ? 'Well done — threshold met!' : 'Keep going — building steady control.'}</h2>
             <p>
-              Your measured stroke steadiness for this session was <b>{sampleMetrics.score}/100</b>.
-              This describes the writing you did here, not neurological recovery.
+              <b>{completedExercise?.targetDisplay || completedExercise?.target}</b> ·{' '}
+              {completedExercise?.language}
             </p>
+            {sampleMetrics?.componentAssessment?.supported ? (
+              <>
+                <p className="overall-similarity">
+                  Accuracy:{' '}
+                  <b>{Number.isFinite(simPercent) ? `${simPercent}%` : 'Not scored'}</b> (target:{' '}
+                  {threshold}%)
+                </p>
+                <div className="component-results">
+                  {sampleMetrics.componentAssessment.components.map((component) => (
+                    <div className="component-result" key={component.id}>
+                      <b>{component.label}</b>
+                      <span>
+                        {component.status === 'good'
+                          ? `Great (${component.similarityPercent}%)`
+                          : component.status === 'moderate'
+                          ? `Passing (${component.similarityPercent}%)`
+                          : `Needs practice (${component.similarityPercent ?? 0}%)`}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <p>Practice attempt recorded cleanly.</p>
+            )}
+            <div className="next-recommendation">
+              <div className="mini-eyebrow">WHAT TO PRACTISE NEXT</div>
+              <b>
+                {ex.category} · {ex.targetDisplay || ex.target}
+              </b>
+              <p>{ex.reason}</p>
+            </div>
             <div className="finish-actions">
-              <button
-                type="button"
-                className="ghost-btn"
-                onClick={() => {
-                  setFinished(false);
-                  restart();
-                }}
-              >
-                Try one more <RotateCcw size={15} />
+              <button type="button" className="ghost-btn" onClick={showProgress}>
+                See progress <TrendingUp size={15} />
               </button>
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={() => {
-                  setFinished(false);
-                  done();
-                }}
-              >
-                See my progress <ArrowRight size={16} />
+              <button type="button" className="btn-primary" onClick={goNext}>
+                {ex.shouldReplayGuide ? 'Watch guide & try again' : 'Go next'}{' '}
+                <ArrowRight size={16} />
               </button>
             </div>
           </div>

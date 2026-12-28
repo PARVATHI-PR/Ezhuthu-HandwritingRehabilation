@@ -1,12 +1,16 @@
 import 'dotenv/config';
+import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import express from 'express';
 import cors from 'cors';
 import { z } from 'zod';
 import { createPublicClient, createUserClient, isSupabaseConfigured, requireDb } from './db.js';
 import { auth, hasAuthConfig, loadOrCreateProfile, USER_FIELDS } from './auth.js';
 import { measure } from './metrics.js';
+import { assessStrokeComponents } from '../core/stroke-assessment.js';
+import { STROKE_TEMPLATES, getStageForTarget } from '../core/stroke-mapping.js';
+import { DEFAULT_PROGRESSION_THRESHOLD } from '../core/progression.js';
 import { chooseExercise } from './adaptive.js';
 import { analyze } from './gemini.js';
 
@@ -60,7 +64,37 @@ function formatSupabaseError(err, fallback = 'Something went wrong. Please try a
       error: 'Cannot connect to Supabase. Check your network connection and SUPABASE_URL.',
     };
   }
-  return { status: err?.status && err.status >= 400 && err.status < 600 ? err.status : 500, error: fallback };
+  return {
+    status: err?.status && err.status >= 400 && err.status < 600 ? err.status : 500,
+    error: fallback,
+  };
+}
+
+function buildPracticeRecord(session, componentAssessment, stage, attemptNumber) {
+  const template = STROKE_TEMPLATES[session.target];
+  const accuracy = Number.isFinite(componentAssessment?.overallSimilarityPercent)
+    ? componentAssessment.overallSimilarityPercent
+    : null;
+  const passed = accuracy !== null && accuracy >= DEFAULT_PROGRESSION_THRESHOLD;
+  return {
+    accuracy,
+    passed,
+    practicedItem: {
+      target: session.target,
+      display: template?.character || session.target,
+      label: template?.id ? template.id.replaceAll('-', ' ') : session.target,
+      category: session.category,
+      stage,
+      language: session.language,
+      accuracy,
+      threshold: DEFAULT_PROGRESSION_THRESHOLD,
+      passed,
+      attemptNumber,
+      strokeCount: Array.isArray(session.strokes) ? session.strokes.length : 0,
+      weakComponents: componentAssessment?.weakComponents || [],
+      recordedAt: new Date().toISOString(),
+    },
+  };
 }
 
 const registerSchema = z.object({
@@ -161,7 +195,7 @@ app.get('/api/health', (_req, res) =>
     database: isSupabaseConfigured(),
     supabase: isSupabaseConfigured(),
     auth: hasAuthConfig(),
-    gemini: Boolean(process.env.GEMINI_API_KEY),
+    gemini: Boolean((process.env.GEMINI_API_KEY || '').trim()),
   })
 );
 
@@ -196,7 +230,6 @@ app.post(
       return res.status(status).json({ error: message });
     }
 
-    // Supabase returns empty identities array when email already exists and confirmation is enabled
     if (data?.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
       return res.status(409).json({ error: 'An account with that email already exists.' });
     }
@@ -315,6 +348,7 @@ app.get(
   auth,
   asyncHandler(async (req, res) => {
     const id = req.auth.sub;
+    const requestedTarget = typeof req.query.target === 'string' ? req.query.target : null;
     const [samplesRes, sessionsRes] = await Promise.all([
       req.supabase
         .from('samples')
@@ -336,8 +370,54 @@ app.get(
     const samples = samplesRes.data || [];
     const hist = sessionsRes.data || [];
     const latest = samples[0];
-    const exercise = chooseExercise(latest?.metrics || {}, hist, latest?.language || 'English');
-    res.json({ user: req.user, samples, sessions: hist, exercise });
+    const latestSession = hist[0];
+    const sessionCurrent =
+      latestSession &&
+      (!latest || new Date(latestSession.completed_at) >= new Date(latest.created_at));
+    const metricHistory = sessionCurrent ? hist.slice(1) : hist;
+    const currentFeatures = sessionCurrent ? latestSession.metrics : latest?.metrics || {};
+    const defaultLanguage =
+      latestSession?.language ||
+      latest?.language ||
+      (req.user?.preferred_language === 'Tamil' ? 'Tamil' : 'English');
+
+    const exercise = chooseExercise(currentFeatures, metricHistory, defaultLanguage, {
+      sequenceHistory: hist,
+      currentTarget: sessionCurrent ? latestSession.target : null,
+      requestedTarget,
+    });
+
+    const practiceRecords = hist.map((s) => ({
+      id: s.id,
+      target: s.target,
+      stage: s.stage || getStageForTarget(s.target),
+      language: s.language,
+      category: s.category,
+      accuracy: s.accuracy ?? s.metrics?.componentAssessment?.overallSimilarityPercent ?? null,
+      passed: Boolean(s.passed),
+      attemptNumber: s.attempt_number || 1,
+      practicedItem: s.practiced_item || {},
+      completedAt: s.completed_at,
+    }));
+
+    res.json({ user: req.user, samples, sessions: hist, exercise, practiceRecords });
+  })
+);
+
+app.get(
+  '/api/practice/records',
+  auth,
+  asyncHandler(async (req, res) => {
+    const { data, error } = await req.supabase
+      .from('exercise_sessions')
+      .select(
+        'id,language,category,stage,target,source_target,source_language,difficulty,accuracy,passed,attempt_number,practiced_item,recommendation_reason,completed_at'
+      )
+      .eq('user_id', req.auth.sub)
+      .order('completed_at', { ascending: false })
+      .limit(100);
+    if (error) throw error;
+    res.json(data || []);
   })
 );
 
@@ -453,6 +533,7 @@ app.post(
       .object({
         language: z.enum(['English', 'Tamil']),
         category: z.string().min(2).max(80),
+        stage: z.enum(['alphabet_probe', 'simple_strokes', 'complex_strokes', 'alphabets']).optional(),
         difficulty: z.coerce.number().int().min(1).max(5),
         target: z.string().max(500),
         repetitions: z.coerce.number().int().min(1).max(30),
@@ -469,12 +550,43 @@ app.post(
           )
           .max(2500),
         reason: z.string().max(500),
+        submissionId: z.string().uuid().optional(),
+        sourceTarget: z.string().max(500).nullable().optional(),
+        sourceLanguage: z.enum(['English', 'Tamil']).nullable().optional(),
       })
       .safeParse(req.body);
     if (!p.success) return res.status(400).json({ error: 'Please complete the exercise before saving.' });
     const x = p.data;
-    const metrics = measure(x.strokes);
-    const score = Math.round(metrics.smoothness * 0.7 + metrics.consistency * 0.3);
+
+    // Prevent duplicate submissions cleanly
+    if (x.submissionId) {
+      const { data: existing } = await req.supabase
+        .from('exercise_sessions')
+        .select('*')
+        .eq('user_id', req.auth.sub)
+        .eq('client_submission_id', x.submissionId)
+        .maybeSingle();
+      if (existing) return res.status(200).json(existing);
+    }
+
+    const { data: previousRows, error: prevErr } = await req.supabase
+      .from('exercise_sessions')
+      .select('target,metrics,difficulty')
+      .eq('user_id', req.auth.sub)
+      .order('completed_at', { ascending: false })
+      .limit(20);
+    if (prevErr) throw prevErr;
+
+    const componentAssessment = assessStrokeComponents(x.strokes, x.target, previousRows || []);
+    const metrics = { ...measure(x.strokes), componentAssessment };
+    const stage = x.stage || getStageForTarget(x.target);
+    const attemptNumber = (previousRows || []).filter((row) => row.target === x.target).length + 1;
+    const { accuracy, passed, practicedItem } = buildPracticeRecord(
+      x,
+      componentAssessment,
+      stage,
+      attemptNumber
+    );
 
     const { data, error } = await req.supabase
       .from('exercise_sessions')
@@ -482,10 +594,19 @@ app.post(
         user_id: req.auth.sub,
         language: x.language,
         category: x.category,
+        stage,
         difficulty: x.difficulty,
         target: x.target,
+        source_target: x.sourceTarget || null,
+        source_language: x.sourceLanguage || null,
         repetitions: x.repetitions,
-        score,
+        score: accuracy,
+        accuracy,
+        passed,
+        attempt_number: attemptNumber,
+        practiced_item: practicedItem,
+        strokes: x.strokes,
+        client_submission_id: x.submissionId || null,
         metrics,
         recommendation_reason: x.reason,
       })
@@ -623,6 +744,17 @@ app.get(
     res.json({ samples: samplesRes.data || [], sessions: sessionsRes.data || [] });
   })
 );
+
+// Serve built Vite frontend in production (single-service Render deployment)
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const distDir = path.resolve(__dirname, '../dist');
+if (fs.existsSync(path.join(distDir, 'index.html'))) {
+  app.use(express.static(distDir));
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api')) return next();
+    res.sendFile(path.join(distDir, 'index.html'));
+  });
+}
 
 app.use((e, _req, res, _next) => {
   console.error(e);

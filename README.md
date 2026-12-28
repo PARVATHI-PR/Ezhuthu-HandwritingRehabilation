@@ -18,13 +18,21 @@ Requirements: Node.js 20+, a Supabase project, and a Gemini API key for AI asses
 4. Start the client and API with `npm run dev` and open `http://localhost:5173`.
 5. For production, run `npm run build`, then set `CLIENT_ORIGIN` to the deployed frontend origin and run `npm start` for the API. Serve `dist/` from a static host or add a reverse proxy.
 
+### Local rehabilitation mode
+
+`npm run dev` enables a development-only practice mode by default. It opens the dashboard with the stable `local-practice-user` profile and stores captured samples and exercise sessions in browser `localStorage`. PostgreSQL and JWT authentication remain available outside this mode. Set `VITE_LOCAL_DEV_MODE=false` to use the regular login and API flow while running Vite. The bypass is compiled out of production because it also requires Vite's development flag.
+
+The local mode does not call Gemini. Handwriting measurements and deterministic adaptive recommendations work without the database or Gemini service. Current reference-backed component assessment is intentionally limited to English uppercase A and T, Tamil உ, and isolated diagonal, horizontal, and downward-vertical movements. Cross-language transfer is enabled only for the documented horizontal relationship from A or T to உ, and downward-vertical relationship from T to உ. Other characters and movement families remain unsupported until their stroke order and reference geometry are validated.
+
+Supported component accuracy is a measured path-similarity score, not handwriting recognition. Repeatability is shown only after three attempts of the same target. Speed uses captured pointer timestamps; pressure is available only from a pressure-sensitive pen. The default progression threshold is 55%; set `VITE_PROGRESS_THRESHOLD` to a value from 50 through 70 to configure it. Passing the threshold permits progression but does not clear individual weak components.
+
 The API health endpoint (`GET /api/health`) reports whether database and Gemini configuration are present. If Gemini is missing or unavailable, assessment/assistant calls return a clear retryable error; the system does not substitute fabricated AI results. Local practice sessions and measured samples can still be saved when Gemini is unavailable by using the sample action rather than requesting an AI assessment.
 
 ## Main workflows
 
 - Register with consent, sign in, set preferred language and writing hand.
 - Complete an assessment from a mouse, finger or stylus, or upload a PNG/JPEG/WebP sample.
-- Assessment metrics are calculated from pointer points: trajectory steadiness, points per second, and variation in stroke bounding-box area. Pressure is only shown when the browser reports nonzero stylus pressure.
+- Assessment metrics are calculated from pointer points, including path speed, direction changes, stroke-length consistency, stroke-size variation, inter-stroke spacing, and stylus pressure when available. Accuracy stays unavailable without a verified reference-template matcher.
 - Gemini receives the uploaded image and measured metrics for structured, cautious qualitative observations. It is instructed not to diagnose or claim neurological recovery.
 - Start the recommended exercise, write on the guided canvas, and finish to store the session. Recommendations use the latest sample metrics and recent sessions, with conservative multi-session adaptation.
 - Review writing measures and practice history separately by language. The dashboard does not label these measures as clinical progress.

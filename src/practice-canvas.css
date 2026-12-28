@@ -1,0 +1,177 @@
+.practice-canvas-wrap .writing-canvas {
+  height: clamp(380px, 56vh, 620px);
+  background: var(--white);
+}
+
+.guide-status-pill {
+  position: absolute;
+  right: 14px;
+  top: 12px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(242, 234, 245, 0.94);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--primary);
+  color: var(--deep-plum);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  pointer-events: none;
+  box-shadow: 0 4px 14px rgba(118, 81, 138, 0.14);
+}
+
+.stage-track {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 0 0 18px;
+}
+
+.stage-chip {
+  padding: 8px 15px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(14px);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.9);
+}
+
+.stage-chip.active {
+  background: linear-gradient(135deg, var(--pale-lavender), rgba(167, 124, 181, 0.28));
+  border-color: var(--primary);
+  color: var(--deep-plum);
+}
+
+.practice-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 14px 0 16px;
+}
+
+.practice-pill {
+  position: relative;
+  min-width: 52px;
+  min-height: 48px;
+  border: 1.5px solid var(--border);
+  background: rgba(255, 255, 255, 0.8);
+  backdrop-filter: blur(12px);
+  color: var(--text-main);
+  border-radius: 14px;
+  padding: 9px 15px;
+  font-size: 15px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.18s ease;
+}
+
+.practice-pill::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
+  border-radius: inherit;
+}
+
+.practice-pill:hover:not(:disabled) {
+  background: var(--pale-lavender);
+  border-color: var(--primary);
+  color: var(--deep-plum);
+  transform: translateY(-1px);
+}
+
+.practice-pill.active {
+  background: linear-gradient(135deg, var(--primary), var(--deep-plum));
+  color: var(--white);
+  border-color: transparent;
+  box-shadow: 0 6px 16px rgba(118, 81, 138, 0.24);
+}
+
+.practice-pill.passed:not(.active) {
+  border-color: var(--primary);
+  background: var(--pale-lavender);
+  color: var(--deep-plum);
+}
+
+.practice-pill.locked {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.overall-similarity {
+  font-size: 15px;
+  color: var(--text-main);
+  margin: 12px 0;
+}
+
+.overall-similarity b {
+  color: var(--deep-plum);
+  font-size: 19px;
+}
+
+.component-results {
+  display: grid;
+  gap: 8px;
+  margin: 14px 0;
+}
+
+.component-result {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--pale-lavender);
+  border: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.component-result b {
+  color: var(--text-main);
+}
+
+.component-result span {
+  color: var(--deep-plum);
+  font-weight: 600;
+}
+
+.next-recommendation {
+  margin-top: 16px;
+  padding: 14px;
+  border-radius: 14px;
+  background: rgba(250, 248, 251, 0.88);
+  border: 1px solid var(--border);
+}
+
+.next-recommendation b {
+  display: block;
+  margin-top: 5px;
+  color: var(--text-main);
+  font-size: 15px;
+}
+
+.next-recommendation p {
+  margin: 6px 0 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+@media (max-width: 640px) {
+  .practice-canvas-wrap .writing-canvas {
+    height: clamp(320px, 52vh, 520px);
+  }
+  .guide-status-pill {
+    right: 8px;
+    top: 8px;
+    font-size: 11px;
+  }
+}
