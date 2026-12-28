@@ -52,9 +52,14 @@ export async function localRehabApi(path, options = {}) {
     state.samples.unshift(sample); writeState(state); return sample;
   }
   if (path === '/sessions' && method === 'POST') {
+    if (body.submissionId) {
+      const existing = state.sessions.find((item) => item.client_submission_id === body.submissionId);
+      if (existing) return existing;
+    }
     const session = { id: crypto.randomUUID(), language: body.language === 'Tamil' ? 'Tamil' : 'English',
       category: body.category || 'Guided writing', difficulty: Number(body.difficulty) || 1,
       target: body.target || '', repetitions: Number(body.repetitions) || 1, strokes: body.strokes || [], score: null,
+      client_submission_id: body.submissionId || null,
       metrics: extractHandwritingFeatures(body.strokes || []), recommendation_reason: body.reason || '',
       completed_at: new Date().toISOString(), local_only: true };
     state.sessions.unshift(session); writeState(state); return session;
