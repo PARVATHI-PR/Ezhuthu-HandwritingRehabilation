@@ -1,0 +1,25 @@
+.practice-canvas-wrap .writing-canvas {
+  height: clamp(420px, 62vh, 720px);
+  background: #fff;
+}
+.practice-canvas-label {
+  position: absolute;
+  left: 14px;
+  bottom: 12px;
+  padding: 7px 10px;
+  border: 1px solid #e8efeb;
+  border-radius: 999px;
+  background: rgba(255,255,255,.94);
+  color: #71837c;
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  pointer-events: none;
+}
+.practice-canvas-label svg { color: #608caa; }
+.comparison-strip { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+@media (max-width: 620px) {
+  .practice-canvas-wrap .writing-canvas { height: clamp(360px, 58vh, 560px); }
+  .practice-canvas-label { left: 8px; bottom: 8px; font-size: 10px; }
+}

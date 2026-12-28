@@ -1,88 +1,88 @@
-import { medianOf } from './handwriting.js';
-import { findObservedCharacterPairs } from './character-geometry.js';
+import { STROKE_TEMPLATES, getRelatedValidatedCharacter } from './stroke-mapping.js';
+import { assessProgression, DEFAULT_PROGRESSION_THRESHOLD } from './progression.js';
 
-const characters = {
-  English: ['a', 'e', 'i', 'm', 'n', 'o', 'r', 's', 'u', 'v', 'w', 'z'],
-  Tamil: ['அ', 'ஆ', 'இ', 'ஈ', 'உ', 'எ', 'ஏ', 'க', 'ம', 'ந', 'வ', 'ழ'],
-};
-const metricDescriptions = {
-  reversalsPer100Px: 'direction reversals',
-  withinStrokeSpeedCv: 'within-stroke speed variation',
-  sizeVariationCv: 'stroke-size variation',
-  spacingConsistencyCv: 'stroke-spacing variation',
-};
-
-function validHistory(history, metric) {
-  return history.filter((attempt) => attempt.metrics?.sufficient && Number.isFinite(attempt.metrics[metric]));
+function weakestComponent(assessment) {
+  if (!assessment?.supported) return null;
+  return [...assessment.components].filter((item) => item.status !== 'good')
+    .sort((a, b) => (a.similarityPercent ?? -1) - (b.similarityPercent ?? -1))[0] || null;
 }
 
-function chooseSequence(history, preferredLanguage) {
-  const latest = history[0];
-  const language = latest?.language === 'English' ? 'Tamil' : latest?.language === 'Tamil' ? 'English'
-    : preferredLanguage === 'Tamil' ? 'Tamil' : 'English';
-  const observedPairs = findObservedCharacterPairs(history);
-  const latestTarget = String(latest?.target || '').trim();
-  const matchingPair = latest?.language === 'English'
-    ? observedPairs.find((pair) => pair.english === latestTarget)
-    : observedPairs.find((pair) => pair.tamil === latestTarget);
-  const pairedTarget = language === 'English' ? matchingPair?.english : matchingPair?.tamil;
-  const recent = history.filter((attempt) => attempt.language === language).slice(0, 3)
-    .map((attempt) => String(attempt.target || '').trim());
-  const target = pairedTarget && pairedTarget !== latestTarget ? pairedTarget
-    : characters[language].find((character) => !recent.includes(character))
-      || characters[language][history.length % characters[language].length];
-  return { language, target, sequenceNumber: history.length + 1,
-    observedPair: matchingPair ? { source: latestTarget, target: pairedTarget, distance: matchingPair.distance } : null };
+function chooseNext(currentFeatures, currentTarget, currentLanguage, sourceTarget, sourceLanguage) {
+  const assessment = currentFeatures?.componentAssessment;
+  if (!assessment?.supported) {
+    const preferred = currentLanguage === 'Tamil' ? '\u0b89' : 'A';
+    return { target: preferred, language: STROKE_TEMPLATES[preferred].language,
+      reason: `Start with ${STROKE_TEMPLATES[preferred].character}, the first supported reference for this practice language.` };
+  }
+  const weak = weakestComponent(assessment);
+  if (weak) {
+    const isolated = `stroke:${weak.id}`;
+    if (STROKE_TEMPLATES[isolated]) return { target: isolated, language: currentLanguage,
+      sourceTarget: sourceTarget || currentTarget, sourceLanguage: sourceLanguage || currentLanguage, componentId: weak.id,
+      reason: `${weak.label} needs work (scored ${weak.similarityPercent}%). Practise that movement alone; it remains flagged even if the overall score allows progression.` };
+    return { target: currentTarget || assessment.target, language: currentLanguage, componentId: weak.id,
+      reason: `${weak.label} needs reinforcement, but no validated isolated guide exists. Repeat ${STROKE_TEMPLATES[currentTarget]?.character || currentTarget} with its component guide.` };
+  }
+
+  const improvedComponent = currentTarget?.startsWith('stroke:') ? currentTarget.slice(7) : null;
+  if (improvedComponent) {
+    const relation = getRelatedValidatedCharacter(improvedComponent, sourceTarget, sourceLanguage);
+    if (relation) return { target: relation.target, language: relation.language, componentId: improvedComponent,
+      sourceTarget: relation.target, sourceLanguage: relation.language,
+      reason: `The isolated ${improvedComponent.replaceAll('-', ' ')} now matches its reference. Try ${STROKE_TEMPLATES[relation.target].character} in ${relation.language} to check transfer of the same documented movement.` };
+    return { target: sourceTarget || 'A', language: sourceLanguage || 'English', componentId: improvedComponent,
+      reason: `The isolated ${improvedComponent.replaceAll('-', ' ')} improved. Return to ${STROKE_TEMPLATES[sourceTarget]?.character || sourceTarget || 'A'} to check transfer into the original character.` };
+  }
+
+  const template = STROKE_TEMPLATES[currentTarget || assessment.target];
+  for (const item of template?.components || []) {
+    const relation = getRelatedValidatedCharacter(item.id, currentTarget || assessment.target, currentLanguage);
+    if (relation) return { target: relation.target, language: relation.language, componentId: item.id,
+      sourceTarget: relation.target, sourceLanguage: relation.language,
+      reason: `All mapped movements in ${template.character} met the progression threshold. Continue with ${STROKE_TEMPLATES[relation.target].character} in ${relation.language}, linked by the documented ${item.id.replaceAll('-', ' ')} movement.` };
+  }
+  const related = (template?.relatedCharacters || []).find((key) => STROKE_TEMPLATES[key]?.language === currentLanguage);
+  if (related) return { target: related, language: currentLanguage,
+    reason: `${template.character} met the progression threshold. Continue with related ${STROKE_TEMPLATES[related].character}, which shares a mapped movement.` };
+  return { target: currentTarget || assessment.target, language: currentLanguage,
+    reason: `The supported components met the progression threshold. Repeat ${template?.character || currentTarget} for another measured attempt before advancing.` };
 }
 
 export function selectAdaptiveExercise(currentFeatures, history = [], language = 'English', options = {}) {
+  const currentTarget = options.currentTarget || null;
   const sequenceHistory = options.sequenceHistory || history;
-  const sequence = chooseSequence(sequenceHistory, language);
-  const prior = history.filter((attempt) => attempt.metrics?.sufficient);
-  if (!currentFeatures?.sufficient) return {
-    category: 'Bilingual character practice', target: sequence.target, language: sequence.language,
-    focus: 'baseline measurement', difficulty: 1, repetitions: 3, assistance: 'Full visual guide',
-    reason: (currentFeatures?.qualityIssues || ['Write a short sample to establish a baseline.']).join(' '),
-    assessmentRequired: true, adaptation: 'insufficient_data', metricUsed: null,
-    sequenceNumber: sequence.sequenceNumber, observedPair: sequence.observedPair,
-  };
-
-  const metrics = ['reversalsPer100Px', 'withinStrokeSpeedCv', 'sizeVariationCv', 'spacingConsistencyCv'];
-  const baselines = Object.fromEntries(metrics.map((metric) => [metric,
-    medianOf(validHistory(prior, metric).slice(0, 5).map((attempt) => attempt.metrics[metric]))]));
-  let metric = metrics.find((key) => baselines[key] !== null && Number.isFinite(currentFeatures[key])
-    && currentFeatures[key] > baselines[key] * 1.2 + 0.02) || metrics.find((key) => baselines[key] !== null);
-  let reason = metric
-    ? `This sequence targets ${metricDescriptions[metric]} using ${sequence.language} character practice. Recent attempts guide the next step.`
-    : 'This is a gentle starting exercise. More measured attempts are needed to identify a personal movement pattern.';
-
-  let difficulty = 1, adaptation = 'baseline';
-  const comparable = metric ? validHistory(prior, metric).slice(0, 3) : [];
-  if (comparable.length >= 3) {
-    const values = comparable.map((attempt) => attempt.metrics[metric]);
-    const current = currentFeatures[metric];
-    const previousDifficulty = comparable[0].difficulty || 1;
-    if (current < values[0] && values[0] <= values[1] && values[1] <= values[2]) {
-      difficulty = Math.min(5, previousDifficulty + 1);
-      adaptation = 'increase_after_repeated_improvement';
-      reason = `Measured ${metricDescriptions[metric]} improved across three consecutive comparisons, so this sequence advances one step.`;
-    } else if (current > values[0] && values[0] >= values[1] && values[1] >= values[2]) {
-      difficulty = Math.max(1, previousDifficulty - 1);
-      adaptation = 'reduce_after_repeated_decline';
-      reason = `Measured ${metricDescriptions[metric]} declined across repeated attempts, so this sequence steps back and keeps full guidance.`;
-    } else {
-      difficulty = previousDifficulty;
-      adaptation = 'hold_after_mixed_performance';
-      reason = `Performance is mixed, so difficulty stays at ${difficulty} while the next ${sequence.language} character reinforces ${metricDescriptions[metric]}.`;
-    }
+  const latest = sequenceHistory[0];
+  const next = chooseNext(currentFeatures, currentTarget, latest?.language || language,
+    latest?.source_target, latest?.source_language);
+  const template = STROKE_TEMPLATES[next.target];
+  const progression = assessProgression(currentFeatures?.componentAssessment);
+  const prior = history.filter((attempt) => attempt.target === next.target && attempt.metrics?.componentAssessment?.supported);
+  const currentWeak = Boolean(weakestComponent(currentFeatures?.componentAssessment));
+  const previousDifficulty = prior[0]?.difficulty || 1;
+  const repeatedMastery = prior.slice(0, 2).filter((attempt) => assessProgression(attempt.metrics.componentAssessment).mastery).length;
+  let difficulty = previousDifficulty, adaptation = 'hold_for_more_evidence';
+  if (currentWeak || (progression.available && !progression.eligible)) {
+    difficulty = Math.max(1, previousDifficulty - 1);
+    adaptation = 'reduce_for_component_weakness';
+  } else if (repeatedMastery >= 2) {
+    difficulty = Math.min(5, previousDifficulty + 1);
+    adaptation = 'increase_after_repeated_component_success';
+  } else if (!history.length) {
+    difficulty = 1;
+    adaptation = 'baseline';
   }
-
   return {
-    category: 'Bilingual character practice', target: sequence.target, language: sequence.language,
-    focus: metric ? metricDescriptions[metric] : 'character practice', difficulty,
-    repetitions: difficulty <= 2 ? 3 : 5, assistance: difficulty <= 2 ? 'Full visual guide' : 'Faded visual guide',
-    reason, assessmentRequired: false, adaptation, metricUsed: metric,
-    baseline: metric ? baselines[metric] : null, historyCount: prior.length,
-    sequenceNumber: sequence.sequenceNumber, observedPair: sequence.observedPair,
+    category: next.target.startsWith('stroke:') ? 'Isolated stroke practice' : 'Character component practice',
+    target: next.target, language: next.language || language, targetDisplay: template?.character || next.target,
+    sourceTarget: next.sourceTarget || null, sourceLanguage: next.sourceLanguage || null,
+    difficulty, repetitions: difficulty <= 2 ? 3 : 5,
+    assistance: difficulty <= 2 ? 'Full visual guide' : 'Faded visual guide',
+    focus: next.componentId?.replaceAll('-', ' ') || 'mapped character components',
+    reason: next.reason, adaptation, metricUsed: next.componentId || 'componentAssessment',
+    sequenceNumber: sequenceHistory.length + 1,
+    supportedComponents: template?.components.map((item) => item.id) || [],
+    progressionThreshold: DEFAULT_PROGRESSION_THRESHOLD,
+    progressionEligible: progression.eligible, mastery: progression.mastery,
+    assessmentRequired: true,
   };
 }

@@ -26,7 +26,8 @@ const duplicate = await localRehabApi('/sessions', { method: 'POST', body: JSON.
 assert.equal(duplicate.id, session.id);
 const afterPractice = await localRehabApi('/dashboard');
 assert.equal(afterPractice.sessions[0].id, session.id);
-assert.ok(['reversalsPer100Px', 'withinStrokeSpeedCv', 'sizeVariationCv', 'spacingConsistencyCv'].includes(afterPractice.exercise.metricUsed));
+assert.equal(afterPractice.exercise.category, 'Isolated stroke practice');
+assert.match(afterPractice.exercise.reason, /needs work/);
 const consecutive = [];
 for (let index = 0; index < 5; index += 1) {
   const dashboard = await localRehabApi('/dashboard');
@@ -36,6 +37,6 @@ for (let index = 0; index < 5; index += 1) {
     repetitions: dashboard.exercise.repetitions, strokes: [strokes], reason: dashboard.exercise.reason }) });
 }
 assert.deepEqual(consecutive.map((exercise) => exercise.sequenceNumber), [2, 3, 4, 5, 6]);
-assert.ok(consecutive.every((exercise, index) => index === 0 || exercise.language !== consecutive[index - 1].language));
-assert.equal(new Set(consecutive.slice(0, 4).map((exercise) => `${exercise.language}:${exercise.target}`)).size, 4);
-console.log('Local storage checks passed for stable user, refresh persistence, six consecutive sheets, bilingual sequencing, and next recommendations.');
+assert.ok(consecutive.every((exercise) => exercise.category === 'Isolated stroke practice'));
+assert.ok(consecutive.every((exercise) => /needs work/.test(exercise.reason)));
+console.log('Local storage checks passed for stable user, refresh persistence, six consecutive corrective sheets, duplicate prevention, and flaw-driven recommendations.');

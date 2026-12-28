@@ -1,5 +1,6 @@
 import { extractHandwritingFeatures } from '../../core/handwriting.js';
 import { selectAdaptiveExercise } from '../../core/adaptive.js';
+import { assessStrokeComponents } from '../../core/stroke-assessment.js';
 
 const STORAGE_KEY = 'ezhuthu-local-rehab-v1';
 const DEFAULT_USER = {
@@ -27,7 +28,7 @@ export async function localRehabApi(path, options = {}) {
   if (path === '/dashboard' && method === 'GET') {
     const latestSample = state.samples.find((sample) => sample.metrics?.sufficient);
     const latestSession = state.sessions[0];
-    const sessionIsCurrent = latestSession && (!latestSample || new Date(latestSession.completed_at) > new Date(latestSample.created_at));
+    const sessionIsCurrent = latestSession && (!latestSample || new Date(latestSession.completed_at) >= new Date(latestSample.created_at));
     const currentFeatures = sessionIsCurrent ? latestSession.metrics : latestSample?.metrics;
     const history = sessionIsCurrent
       ? [...state.sessions.slice(1), ...(latestSample ? [latestSample] : [])].sort((a, b) => new Date(b.completed_at || b.created_at) - new Date(a.completed_at || a.created_at))
@@ -35,7 +36,7 @@ export async function localRehabApi(path, options = {}) {
     const language = state.user.preferred_language === 'Tamil' ? 'Tamil' : 'English';
     return { user: state.user, samples: state.samples, sessions: state.sessions,
       exercise: selectAdaptiveExercise(currentFeatures || extractHandwritingFeatures([]), history, language,
-        { sequenceHistory: state.sessions }), storage: 'local' };
+        { sequenceHistory: state.sessions, currentTarget: sessionIsCurrent ? latestSession.target : null }), storage: 'local' };
   }
   if (path === '/history' && method === 'GET') return state.samples;
   const sampleMatch = path.match(/^\/samples\/([^/]+)$/);
@@ -58,9 +59,10 @@ export async function localRehabApi(path, options = {}) {
     }
     const session = { id: crypto.randomUUID(), language: body.language === 'Tamil' ? 'Tamil' : 'English',
       category: body.category || 'Guided writing', difficulty: Number(body.difficulty) || 1,
-      target: body.target || '', repetitions: Number(body.repetitions) || 1, strokes: body.strokes || [], score: null,
+      target: body.target || '', source_target: body.sourceTarget || null, source_language: body.sourceLanguage || null, repetitions: Number(body.repetitions) || 1, strokes: body.strokes || [], score: null,
       client_submission_id: body.submissionId || null,
-      metrics: extractHandwritingFeatures(body.strokes || []), recommendation_reason: body.reason || '',
+      metrics: { ...extractHandwritingFeatures(body.strokes || []), componentAssessment: assessStrokeComponents(body.strokes || [], body.target,
+        state.sessions) }, recommendation_reason: body.reason || '',
       completed_at: new Date().toISOString(), local_only: true };
     state.sessions.unshift(session); writeState(state); return session;
   }

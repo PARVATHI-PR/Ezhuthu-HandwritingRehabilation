@@ -14,3 +14,5 @@ CREATE INDEX IF NOT EXISTS sessions_user_created ON exercise_sessions(user_id,co
 ALTER TABLE exercise_sessions ADD COLUMN IF NOT EXISTS strokes JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE exercise_sessions ADD COLUMN IF NOT EXISTS client_submission_id TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS sessions_user_submission ON exercise_sessions(user_id,client_submission_id);
+ALTER TABLE exercise_sessions ADD COLUMN IF NOT EXISTS source_target TEXT;
+ALTER TABLE exercise_sessions ADD COLUMN IF NOT EXISTS source_language TEXT;
