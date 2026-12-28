@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS users (
  stroke_date DATE, rehab_start_date DATE NOT NULL DEFAULT CURRENT_DATE, writing_ability TEXT, writing_difficulty TEXT, caregiver_details TEXT,
  role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user','therapist')), consent_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_idx ON users (LOWER(email));
 CREATE TABLE IF NOT EXISTS therapist_assignments (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), therapist_id UUID REFERENCES users(id) ON DELETE CASCADE, user_id UUID REFERENCES users(id) ON DELETE CASCADE, created_at TIMESTAMPTZ DEFAULT now(), UNIQUE(therapist_id,user_id));
 CREATE TABLE IF NOT EXISTS samples (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE, language TEXT NOT NULL, prompt TEXT, image_data TEXT, strokes JSONB NOT NULL DEFAULT '[]', metrics JSONB NOT NULL DEFAULT '{}', ai_analysis JSONB, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS exercise_sessions (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE, sample_id UUID REFERENCES samples(id) ON DELETE SET NULL, language TEXT NOT NULL, category TEXT NOT NULL, difficulty INTEGER NOT NULL DEFAULT 1 CHECK(difficulty BETWEEN 1 AND 5), target TEXT NOT NULL, repetitions INTEGER NOT NULL DEFAULT 5, score NUMERIC, metrics JSONB NOT NULL DEFAULT '{}', recommendation_reason TEXT, completed_at TIMESTAMPTZ NOT NULL DEFAULT now());
