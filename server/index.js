@@ -507,11 +507,92 @@ app.post(
         .status(429)
         .json({ error: 'You have reached the hourly AI request limit. Please try again later.' });
     }
+
+    const id = req.auth.sub;
+    const [samplesRes, sessionsRes] = await Promise.all([
+      req.supabase
+        .from('samples')
+        .select('language,prompt,metrics,created_at')
+        .eq('user_id', id)
+        .order('created_at', { ascending: false })
+        .limit(5),
+      req.supabase
+        .from('exercise_sessions')
+        .select(
+          'language,category,stage,target,source_target,source_language,difficulty,accuracy,passed,attempt_number,practiced_item,metrics,recommendation_reason,completed_at'
+        )
+        .eq('user_id', id)
+        .order('completed_at', { ascending: false })
+        .limit(10),
+    ]);
+
+    const samples = samplesRes.error ? [] : samplesRes.data || [];
+    const hist = sessionsRes.error ? [] : sessionsRes.data || [];
+    const latest = samples[0];
+    const latestSession = hist[0];
+    const sessionCurrent =
+      latestSession &&
+      (!latest || new Date(latestSession.completed_at) >= new Date(latest.created_at));
+    const metricHistory = sessionCurrent ? hist.slice(1) : hist;
+    const currentFeatures = sessionCurrent ? latestSession.metrics : latest?.metrics || {};
+    const defaultLanguage =
+      req.body?.language ||
+      latestSession?.language ||
+      latest?.language ||
+      (req.user?.preferred_language === 'Tamil' ? 'Tamil' : 'English');
+
+    const exercise = chooseExercise(currentFeatures, metricHistory, defaultLanguage, {
+      sequenceHistory: hist,
+      currentTarget: sessionCurrent ? latestSession.target : null,
+    });
+
+    const assistantContext = {
+      question,
+      user: {
+        name: req.user?.full_name || 'Learner',
+        preferredLanguage: req.user?.preferred_language || 'English',
+        dominantHand: req.user?.dominant_hand || 'Right',
+        writingDifficulty: req.user?.writing_difficulty || null,
+      },
+      currentExercise: {
+        target: exercise.targetDisplay || exercise.target,
+        targetId: exercise.target,
+        stage: exercise.stage,
+        category: exercise.category,
+        language: exercise.language,
+        difficulty: exercise.difficulty,
+        passThresholdPercent: exercise.progressionThreshold,
+        reason: exercise.reason,
+      },
+      recentSessions: hist.slice(0, 5).map((s) => ({
+        target: STROKE_TEMPLATES[s.target]?.character || s.target,
+        stage: s.stage || getStageForTarget(s.target),
+        language: s.language,
+        accuracyPercent:
+          s.accuracy ?? s.metrics?.componentAssessment?.overallSimilarityPercent ?? null,
+        passed: Boolean(s.passed),
+        attemptNumber: s.attempt_number || 1,
+        weakComponents: s.metrics?.componentAssessment?.weakComponents || [],
+        completedAt: s.completed_at,
+      })),
+      latestSample: latest
+        ? {
+            language: latest.language,
+            prompt: latest.prompt || null,
+            speedPxPerSecond: latest.metrics?.speedPxPerSecond ?? null,
+            reversalsPer100Px: latest.metrics?.reversalsPer100Px ?? null,
+            createdAt: latest.created_at,
+          }
+        : null,
+      platformRules:
+        'Pass threshold is 55% accuracy. Adaptive progression: Try Alphabet -> Simple Strokes (after 2+ attempts below 55%) -> Complex Strokes -> Alphabets. Animated guide replays when idle or after multiple attempts below 55% and stops when the cursor enters the canvas. Steady mode widens touch targets and smooths visual ink while preserving raw pointer strokes for scoring.',
+    };
+
     try {
       const result = await analyze({
-        metrics: { question },
-        language: req.body?.language || 'English',
-        prompt: `Answer platform or practice question: ${question}`,
+        metrics: assistantContext,
+        language: defaultLanguage,
+        prompt: `Answer the user's question using their supplied practice context, recent sessions, current exercise, and platform rules: ${question}`,
       });
       res.json({
         answer:
