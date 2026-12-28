@@ -14,9 +14,11 @@ const character = (
   components,
   relatedCharacters = [],
   aspectRatio = 1,
-  stage = 'alphabets'
+  stage = 'alphabets',
+  label = null
 ) => ({
   id,
+  label: label || (stage === 'alphabets' ? language : id.replaceAll('-', ' ')),
   character: glyph,
   language,
   source,
@@ -129,13 +131,51 @@ export const STROKE_TEMPLATES = {
     'Tamil',
     tamilSource,
     [
-      component('vertical-down', 'Left vertical line', [[0, 0], [0, 1]], 'top-to-bottom'),
-      component('horizontal-line', 'Bottom horizontal line', [[0, 1], [1, 1]], 'left-to-right'),
-      component('vertical-up', 'Right vertical line', [[1, 1], [1, 0]], 'bottom-to-top'),
+      component(
+        'top-loop',
+        'Top-left loop',
+        [
+          [0.15, 0.35],
+          [0.04, 0.31],
+          [0.0, 0.17],
+          [0.08, 0.04],
+          [0.21, 0.03],
+          [0.31, 0.14],
+          [0.29, 0.31],
+          [0.16, 0.36],
+        ],
+        'clockwise-loop'
+      ),
+      component(
+        'right-arch-curve',
+        'Curved right arch to bottom-left',
+        [
+          [0.26, 0.06],
+          [0.45, 0.0],
+          [0.63, 0.11],
+          [0.68, 0.33],
+          [0.6, 0.58],
+          [0.4, 0.78],
+          [0.15, 0.92],
+          [0.0, 1.0],
+        ],
+        'arch-right-then-down-left'
+      ),
+      component(
+        'horizontal-line',
+        'Bottom horizontal line',
+        [
+          [0.0, 1.0],
+          [0.5, 1.0],
+          [1.0, 1.0],
+        ],
+        'left-to-right'
+      ),
     ],
     ['\u0b9f', '\u0baa', 'T'],
-    1.05,
-    'alphabets'
+    1.2,
+    'alphabets',
+    'Tamil'
   ),
   '\u0b9f': character(
     'tamil-ta',

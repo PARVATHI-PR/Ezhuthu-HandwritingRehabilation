@@ -393,7 +393,10 @@ export function selectAdaptiveExercise(
     difficulty,
     repetitions: difficulty <= 2 ? 3 : 5,
     assistance: difficulty <= 2 ? 'Guided animated trace' : 'Faded animated guide',
-    focus: next.componentId?.replaceAll('-', ' ') || template?.id?.replaceAll('-', ' ') || 'stroke control',
+    focus:
+      template?.stage === 'alphabets'
+        ? template.label || template.language
+        : next.componentId?.replaceAll('-', ' ') || template?.label || template?.id?.replaceAll('-', ' ') || 'stroke control',
     reason: next.reason,
     adaptation,
     metricUsed: next.componentId || 'componentAssessment',

@@ -81,10 +81,14 @@ export function assessStrokeComponents(rawStrokes, target, history = []) {
   const strokeBounds = strokes.map((stroke, index) => ({ index, minX: Math.min(...stroke.map((p) => p.x)),
     maxX: Math.max(...stroke.map((p) => p.x)), minY: Math.min(...stroke.map((p) => p.y)),
     maxY: Math.max(...stroke.map((p) => p.y)), efficiency: strokeEfficiency(stroke) }));
-  // For the currently supported straight-stroke references, circular/looping
-  // paths are excluded from glyph registration so an extra loop cannot distort
-  // all otherwise-correct components.
-  const referenceLike = strokeBounds.filter((bounds) => bounds.efficiency >= .48);
+  const templateIsStraightOnly = template.components.every((item) =>
+    strokeEfficiency(item.points.map(([x, y]) => ({ x, y }))) >= .6
+  );
+  // For straight-stroke references, circular/looping paths are excluded from
+  // glyph registration so an extra loop cannot distort all otherwise-correct components.
+  const referenceLike = templateIsStraightOnly
+    ? strokeBounds.filter((bounds) => bounds.efficiency >= .48)
+    : strokeBounds;
   const registration = referenceLike.length ? referenceLike : strokeBounds;
   const minX = Math.min(...registration.map((bounds) => bounds.minX));
   const maxX = Math.max(...registration.map((bounds) => bounds.maxX));

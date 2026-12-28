@@ -43,6 +43,26 @@ function drawArrowHead(context, from, to, arrowSize) {
   context.fill();
 }
 
+function tracePolyline(context, points) {
+  if (!points.length) return;
+  context.beginPath();
+  context.moveTo(points[0].x, points[0].y);
+  if (points.length === 2 || typeof context.quadraticCurveTo !== 'function') {
+    for (let i = 1; i < points.length; i += 1) {
+      context.lineTo(points[i].x, points[i].y);
+    }
+  } else {
+    for (let i = 1; i < points.length - 1; i += 1) {
+      const midX = (points[i].x + points[i + 1].x) / 2;
+      const midY = (points[i].y + points[i + 1].y) / 2;
+      context.quadraticCurveTo(points[i].x, points[i].y, midX, midY);
+    }
+    const last = points.at(-1);
+    context.lineTo(last.x, last.y);
+  }
+  context.stroke();
+}
+
 export function drawTracingGuide(context, width, height, template, options = {}) {
   const mapped = getGuideGeometry(width, height, template);
   if (!mapped.length) return;
@@ -59,11 +79,7 @@ export function drawTracingGuide(context, width, height, template, options = {})
   }
   for (const [componentIndex, component] of mapped.entries()) {
     const points = component.canvasPoints;
-    context.beginPath();
-    points.forEach((point, index) =>
-      index ? context.lineTo(point.x, point.y) : context.moveTo(point.x, point.y)
-    );
-    context.stroke();
+    tracePolyline(context, points);
     if (dimmed && typeof context.setLineDash === 'function') {
       context.setLineDash([]);
     }
@@ -147,15 +163,11 @@ export function drawGuidedAnimationFrame(context, width, height, template, progr
     const points = mapped[i].canvasPoints;
     if (i < activeIdx) {
       context.strokeStyle = 'rgba(118, 81, 138, 0.85)';
-      context.beginPath();
-      points.forEach((p, idx) => (idx ? context.lineTo(p.x, p.y) : context.moveTo(p.x, p.y)));
-      context.stroke();
+      tracePolyline(context, points);
     } else if (i === activeIdx) {
       const { partial, tip } = interpolatePolyline(points, activeLocalT);
       context.strokeStyle = '#76518A';
-      context.beginPath();
-      partial.forEach((p, idx) => (idx ? context.lineTo(p.x, p.y) : context.moveTo(p.x, p.y)));
-      context.stroke();
+      tracePolyline(context, partial);
 
       if (tip) {
         context.fillStyle = 'rgba(167, 124, 181, 0.34)';
