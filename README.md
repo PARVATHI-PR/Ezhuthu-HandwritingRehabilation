@@ -5,20 +5,18 @@ A bilingual handwriting practice companion for English and Tamil. The app record
 ## Stack
 
 - React 18, Vite, Tailwind CSS, Recharts
-- Node.js, Express, PostgreSQL
+- Node.js, Express, Supabase (Auth & PostgreSQL with Row-Level Security)
 - Gemini API (`GEMINI_API_KEY` is only read by the server; default model: `gemini-3.5-flash-lite`)
-- Signed JWT sessions and bcrypt password hashes
 
 ## Run locally
 
-Requirements: Node.js 20+, PostgreSQL 14+, and a Gemini API key for AI assessment and assistant replies.
+Requirements: Node.js 20+, a Supabase project, and a Gemini API key for AI assessment and assistant replies.
 
-1. Create a PostgreSQL database, for example `handwriting_rehab`.
-2. Copy `.env.example` to `.env`; set `DATABASE_URL`, a long random `JWT_SECRET`, and `GEMINI_API_KEY`.
-3. Apply the schema: `psql "$env:DATABASE_URL" -f server/schema.sql` (PowerShell), or `psql "$DATABASE_URL" -f server/schema.sql` (bash).
-4. Install packages with `npm install`.
-5. Start the client and API with `npm run dev` and open `http://localhost:5173`.
-6. For production, run `npm run build`, then set `CLIENT_ORIGIN` to the deployed frontend origin and run `npm start` for the API. Serve `dist/` from a static host or add a reverse proxy.
+1. Create a Supabase project and run [server/schema.sql](server/schema.sql) in the Supabase SQL Editor.
+2. Copy `.env.example` to `.env`; set `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, and optionally `GEMINI_API_KEY`.
+3. Install packages with `npm install`.
+4. Start the client and API with `npm run dev` and open `http://localhost:5173`.
+5. For production, run `npm run build`, then set `CLIENT_ORIGIN` to the deployed frontend origin and run `npm start` for the API. Serve `dist/` from a static host or add a reverse proxy.
 
 The API health endpoint (`GET /api/health`) reports whether database and Gemini configuration are present. If Gemini is missing or unavailable, assessment/assistant calls return a clear retryable error; the system does not substitute fabricated AI results. Local practice sessions and measured samples can still be saved when Gemini is unavailable by using the sample action rather than requesting an AI assessment.
 

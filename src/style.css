@@ -8,3 +8,4 @@
 .loading-error b{font:18px 'DM Serif Display',Georgia,serif;color:#345448}
 .loading-error p{margin:0;font-size:11px;line-height:1.55;color:#87968c}
 .loading-actions{display:flex;gap:10px;margin-top:8px}
+.success-box{border:1px solid #cfe5d8;background:#eef7f1;color:#356953;border-radius:7px;padding:9px 10px;font-size:10px;line-height:1.5}

@@ -1,42 +1,49 @@
 import 'dotenv/config';
-import pg from 'pg';
+import { createClient } from '@supabase/supabase-js';
 
-const { Pool } = pg;
+const getSupabaseUrl = () => (process.env.SUPABASE_URL || '').trim();
+const getSupabaseKey = () =>
+  (process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_ANON_KEY || '').trim();
 
-function shouldUseSsl(connectionString) {
-  if (!connectionString) return false;
-  if (/[?&]sslmode=disable(?:&|$)/i.test(connectionString)) return false;
-  if (/[?&]sslmode=(?:require|verify-ca|verify-full)(?:&|$)/i.test(connectionString)) {
-    return { rejectUnauthorized: false };
-  }
-  try {
-    const { hostname } = new URL(connectionString);
-    if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1') {
-      return false;
-    }
-  } catch {
-    if (connectionString.includes('localhost') || connectionString.includes('127.0.0.1')) {
-      return false;
-    }
-  }
-  return { rejectUnauthorized: false };
+const BASE_AUTH_OPTIONS = {
+  autoRefreshToken: false,
+  persistSession: false,
+  detectSessionInUrl: false,
+};
+
+export function isSupabaseConfigured() {
+  return Boolean(getSupabaseUrl() && getSupabaseKey());
 }
 
-const databaseUrl = (process.env.DATABASE_URL || '').trim();
-export const pool = databaseUrl
-  ? new Pool({ connectionString: databaseUrl, ssl: shouldUseSsl(databaseUrl) })
-  : null;
+export function createPublicClient() {
+  const url = getSupabaseUrl();
+  const key = getSupabaseKey();
+  if (!url || !key) {
+    throw new Error('Supabase is not configured. Set SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY.');
+  }
+  return createClient(url, key, { auth: BASE_AUTH_OPTIONS });
+}
 
-if (pool) {
-  pool.on('error', (err) => {
-    console.error('Unexpected PostgreSQL client error:', err);
+export function createUserClient(accessToken) {
+  const url = getSupabaseUrl();
+  const key = getSupabaseKey();
+  if (!url || !key) {
+    throw new Error('Supabase is not configured. Set SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY.');
+  }
+  return createClient(url, key, {
+    auth: BASE_AUTH_OPTIONS,
+    global: {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    },
   });
 }
 
 export function requireDb(_req, res, next) {
-  if (!pool) {
+  if (!isSupabaseConfigured()) {
     return res.status(503).json({
-      error: 'Database is not configured. Set DATABASE_URL and run server/schema.sql.',
+      error: 'Supabase is not configured. Set SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY in .env.',
     });
   }
   next();
