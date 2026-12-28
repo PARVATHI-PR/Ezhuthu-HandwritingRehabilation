@@ -1,7 +1,1 @@
-export function measure(strokes=[]){
- const points=strokes.flat().filter(p=>Number.isFinite(p.x)&&Number.isFinite(p.y)); const lengths=[]; let turns=0, pressure=[];
- for(const stroke of strokes){ for(let i=1;i<stroke.length;i++){const a=stroke[i-1],b=stroke[i],d=Math.hypot(b.x-a.x,b.y-a.y); if(d>0) lengths.push(d); if(Number.isFinite(b.pressure)&&b.pressure>0) pressure.push(b.pressure); if(i>1){const c=stroke[i-2],v1=[a.x-c.x,a.y-c.y],v2=[b.x-a.x,b.y-a.y],den=Math.hypot(...v1)*Math.hypot(...v2); if(den&&Math.acos(Math.max(-1,Math.min(1,(v1[0]*v2[0]+v1[1]*v2[1])/den)))>1.3) turns++;}}}
- const duration=points.length>1?Math.max(1,points.at(-1).t-points[0].t):0, mean=lengths.reduce((a,b)=>a+b,0)/(lengths.length||1), variance=lengths.reduce((a,b)=>a+(b-mean)**2,0)/(lengths.length||1), smoothness=Math.round(Math.max(0,100-Math.sqrt(variance)/(mean||1)*24-turns*1.7));
- const sizes=strokes.filter(s=>s.length).map(s=>Math.max(1,(Math.max(...s.map(p=>p.x))-Math.min(...s.map(p=>p.x)))*(Math.max(...s.map(p=>p.y))-Math.min(...s.map(p=>p.y))))), avg=sizes.reduce((a,b)=>a+b,0)/(sizes.length||1), cv=Math.sqrt(sizes.reduce((a,b)=>a+(b-avg)**2,0)/(sizes.length||1))/(avg||1);
- return {smoothness,speed:duration?Math.round(points.length/(duration/1000)*10)/10:0,durationMs:duration,consistency:Math.round(Math.max(0,100-cv*80)),strokeCount:strokes.length,pointCount:points.length,pressureAvailable:pressure.length>0,pressureVariation:pressure.length>1?Math.round((Math.max(...pressure)-Math.min(...pressure))*100)/100:null};
-}
+export { extractHandwritingFeatures as measure } from '../core/handwriting.js';

@@ -10,3 +10,5 @@ CREATE TABLE IF NOT EXISTS samples (id UUID PRIMARY KEY DEFAULT gen_random_uuid(
 CREATE TABLE IF NOT EXISTS exercise_sessions (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE, sample_id UUID REFERENCES samples(id) ON DELETE SET NULL, language TEXT NOT NULL, category TEXT NOT NULL, difficulty INTEGER NOT NULL DEFAULT 1 CHECK(difficulty BETWEEN 1 AND 5), target TEXT NOT NULL, repetitions INTEGER NOT NULL DEFAULT 5, score NUMERIC, metrics JSONB NOT NULL DEFAULT '{}', recommendation_reason TEXT, completed_at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS samples_user_created ON samples(user_id,created_at DESC);
 CREATE INDEX IF NOT EXISTS sessions_user_created ON exercise_sessions(user_id,completed_at DESC);
+
+ALTER TABLE exercise_sessions ADD COLUMN IF NOT EXISTS strokes JSONB NOT NULL DEFAULT '[]'::jsonb;
