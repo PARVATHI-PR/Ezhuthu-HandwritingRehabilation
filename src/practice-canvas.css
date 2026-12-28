@@ -18,6 +18,73 @@
   pointer-events: none;
 }
 .practice-canvas-label svg { color: #608caa; }
+.guide-status-pill {
+  position: absolute;
+  right: 14px;
+  top: 12px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(234, 244, 239, 0.95);
+  border: 1px solid #c9e2d7;
+  color: #2f6b5b;
+  font-size: 11px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+.stage-track {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0 0 14px;
+}
+.stage-chip {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid #e6eeea;
+  background: #fbfcfb;
+  color: #7f9089;
+  font-size: 11px;
+  font-weight: 600;
+}
+.stage-chip.active {
+  background: #eaf4ef;
+  border-color: #9ecbb9;
+  color: #2f6b5b;
+}
+.practice-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin: 10px 0 14px;
+}
+.practice-pill {
+  border: 1px solid #e3ece7;
+  background: #fff;
+  color: #466056;
+  border-radius: 10px;
+  padding: 7px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.practice-pill.active {
+  background: #397867;
+  color: #fff;
+  border-color: #397867;
+}
+.practice-pill.passed {
+  border-color: #9ecbb9;
+  background: #f1f8f4;
+}
+.practice-pill.locked {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 .comparison-strip { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 @media (max-width: 620px) {
   .practice-canvas-wrap .writing-canvas { height: clamp(360px, 58vh, 560px); }

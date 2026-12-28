@@ -11,7 +11,7 @@ const sample = (points, count = 24) => Array.from({ length: count }, (_, index) 
 });
 const pathLength = (points) => points.slice(1).reduce((sum, point, index) =>
   sum + Math.hypot(point.x - points[index].x, point.y - points[index].y), 0);
-const classify = (score) => score >= 82 ? 'good' : score >= 60 ? 'moderate' : 'needs_improvement';
+const classify = (score) => score >= 82 ? 'good' : score >= 55 ? 'moderate' : 'needs_improvement';
 const strokeEfficiency = (stroke) => {
   const length = pathLength(stroke), chord = Math.hypot(stroke.at(-1).x - stroke[0].x, stroke.at(-1).y - stroke[0].y);
   return length ? chord / length : 0;

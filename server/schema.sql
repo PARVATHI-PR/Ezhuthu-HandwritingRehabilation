@@ -16,3 +16,9 @@ ALTER TABLE exercise_sessions ADD COLUMN IF NOT EXISTS client_submission_id TEXT
 CREATE UNIQUE INDEX IF NOT EXISTS sessions_user_submission ON exercise_sessions(user_id,client_submission_id);
 ALTER TABLE exercise_sessions ADD COLUMN IF NOT EXISTS source_target TEXT;
 ALTER TABLE exercise_sessions ADD COLUMN IF NOT EXISTS source_language TEXT;
+ALTER TABLE exercise_sessions ADD COLUMN IF NOT EXISTS stage TEXT NOT NULL DEFAULT 'alphabets';
+ALTER TABLE exercise_sessions ADD COLUMN IF NOT EXISTS accuracy NUMERIC;
+ALTER TABLE exercise_sessions ADD COLUMN IF NOT EXISTS passed BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE exercise_sessions ADD COLUMN IF NOT EXISTS attempt_number INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE exercise_sessions ADD COLUMN IF NOT EXISTS practiced_item JSONB NOT NULL DEFAULT '{}'::jsonb;
+CREATE INDEX IF NOT EXISTS sessions_user_target_completed ON exercise_sessions(user_id,target,completed_at DESC);
